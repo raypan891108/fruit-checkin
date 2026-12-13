@@ -1,0 +1,45 @@
+name: 每日簽到
+
+on:
+  schedule:
+    # GitHub 用 UTC 時間：12:21 UTC = 台灣時間 20:21
+    # 註：GitHub 排程可能延遲幾分鐘到數十分鐘才開始跑
+    - cron: "21 12 * * *"
+  workflow_dispatch: # 可在 Actions 頁面手動按「Run workflow」
+
+permissions:
+  contents: read
+
+jobs:
+  checkin:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: 安裝套件與瀏覽器
+        run: |
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: 簽到
+        env:
+          GAME_IDS: ${{ secrets.GAME_IDS }} # 在 Settings → Secrets 設定，多個 ID 用逗號分隔
+          PYTHONIOENCODING: utf-8
+        run: python checkin.py
+
+      - name: 保存紀錄與出錯截圖
+        if: always()
+        uses: actions/upload-artifact@v5
+        with:
+          name: checkin-log-${{ github.run_id }}
+          path: |
+            checkin.log
+            screenshots/
+          if-no-files-found: ignore
+          retention-days: 14

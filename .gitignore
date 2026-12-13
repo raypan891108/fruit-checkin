@@ -1,0 +1,11 @@
+# 個人設定與執行紀錄（ID 放在 GitHub Secrets，不進版控）
+config.json
+checkin.log
+screenshots/
+
+# 打包產物
+*.exe
+build/
+dist/
+*.spec
+__pycache__/
