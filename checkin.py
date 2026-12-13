@@ -33,7 +33,23 @@ class BadId(Exception):
     """ID 錯誤：重試也沒用。"""
 
 
+IN_ACTIONS = bool(os.environ.get("GITHUB_ACTIONS"))  # 是否在 GitHub Actions（公開紀錄）上執行
+_HIDDEN: list = []
+
+
+def hide(value) -> None:
+    """在 GitHub Actions 上把 ID、角色名稱等個人資料從所有紀錄中遮成 ***。"""
+    value = str(value).strip()
+    if IN_ACTIONS and value and value not in _HIDDEN:
+        _HIDDEN.append(value)
+        _HIDDEN.sort(key=len, reverse=True)
+        if sys.stdout:
+            print(f"::add-mask::{value}", flush=True)
+
+
 def log(msg: str) -> None:
+    for secret in _HIDDEN:
+        msg = msg.replace(secret, "***")
     line = f"[{datetime.now():%Y-%m-%d %H:%M:%S}] {msg}"
     if sys.stdout:  # 用 pythonw（排程）執行時沒有 stdout
         try:
@@ -97,6 +113,7 @@ def checkin_one(browser, game_id: str) -> str:
         if not logged_in.is_visible():
             raise RuntimeError("登錄失敗（30 秒內未看到已登入狀態），請確認 ID 是否正確")
         role = page.locator(".login--login .user-name .name").first.inner_text().strip()
+        hide(role)
         page.wait_for_timeout(1500)
         close_popups(page)
 
@@ -137,6 +154,8 @@ def checkin_one(browser, game_id: str) -> str:
     except BadId:
         raise
     except Exception:
+        if IN_ACTIONS:  # 截圖會拍到 ID 與角色名稱，公開的雲端紀錄不保存
+            raise
         SHOTS.mkdir(exist_ok=True)
         shot = SHOTS / f"error_{datetime.now():%Y%m%d_%H%M%S}.png"
         page.screenshot(path=str(shot), full_page=True)
@@ -170,6 +189,8 @@ def main(argv=None) -> int:
     else:
         cfg = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
     ids = [str(i).strip() for i in cfg.get("ids", []) if str(i).strip()]
+    for gid in ids:
+        hide(gid)
     if not ids:
         log(f"{LABELS['fail']} 設定檔裡沒有任何 ID，請先在視窗裡填 ID 並儲存")
         return 2

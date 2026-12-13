@@ -2,13 +2,14 @@ name: 每日簽到
 
 on:
   schedule:
-    # GitHub 用 UTC 時間：12:21 UTC = 台灣時間 20:21
+    # GitHub 用 UTC 時間：12:21 UTC = 台灣時間 20:21（台灣時間減 8 小時）
     # 註：GitHub 排程可能延遲幾分鐘到數十分鐘才開始跑
     - cron: "21 12 * * *"
   workflow_dispatch: # 可在 Actions 頁面手動按「Run workflow」
 
 permissions:
   contents: read
+  actions: write # 讓最後一步能保持排程啟用
 
 jobs:
   checkin:
@@ -32,15 +33,12 @@ jobs:
           GAME_IDS: ${{ secrets.GAME_IDS }} # 在 Settings → Secrets 設定，多個 ID 用逗號分隔
           PYTHONIOENCODING: utf-8
           TZ: Asia/Taipei # 紀錄時間用台灣時間顯示
+        # 紀錄中的 ID 與角色名稱會自動遮成 ***，公開 repo 也不會外流
         run: python checkin.py
 
-      - name: 保存紀錄與出錯截圖
+      # 公開 repo 60 天沒有更新時，GitHub 會自動停用排程；每次執行都重新啟用一次就不會被停掉
+      - name: 保持排程啟用
         if: always()
-        uses: actions/upload-artifact@v5
-        with:
-          name: checkin-log-${{ github.run_id }}
-          path: |
-            checkin.log
-            screenshots/
-          if-no-files-found: ignore
-          retention-days: 14
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/checkin.yml/enable"
