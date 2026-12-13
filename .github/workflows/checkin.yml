@@ -31,6 +31,7 @@ jobs:
         env:
           GAME_IDS: ${{ secrets.GAME_IDS }} # 在 Settings → Secrets 設定，多個 ID 用逗號分隔
           PYTHONIOENCODING: utf-8
+          TZ: Asia/Taipei # 紀錄時間用台灣時間顯示
         run: python checkin.py
 
       - name: 保存紀錄與出錯截圖
