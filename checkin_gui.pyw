@@ -1,13 +1,14 @@
 ﻿"""來種水果吧！每日自動簽到 — 圖形介面
 
 打包後雙擊 FruitCheckin.exe 即可開啟；原始碼版則雙擊「開啟簽到工具.bat」。
-- 輸入遊戲 ID（多個用逗號分隔）與每天簽到的時間
+- 輸入遊戲 ID（多個用逗號或空格分隔）與每天簽到的時間
 - 「儲存並設定排程」會在 Windows 工作排程器建立每日工作（關掉這個視窗也會照常簽到）
 - 下方紀錄會即時顯示每次簽到的結果
 """
 import json
 import os
 import queue
+import re
 import subprocess
 import sys
 import threading
@@ -48,13 +49,26 @@ def run_ps(script: str) -> subprocess.CompletedProcess:
     )
 
 
-def load_config() -> dict:
-    if CONFIG.exists():
-        try:
-            return json.loads(CONFIG.read_text(encoding="utf-8-sig"))
-        except Exception:
-            pass
-    return {"ids": [], "time": "08:00", "headless": True}
+def split_ids(text: str) -> list:
+    """逗號、頓號、分號、空格、換行都可以當分隔（與 checkin.py 的規則相同）。"""
+    return list(dict.fromkeys(s for s in re.split(r"[,，、;；\s]+", text) if s))
+
+
+def load_config():
+    """回傳 (設定, 提醒文字)；設定檔壞掉時用預設值，讓視窗照樣能打開。"""
+    default = {"ids": [], "time": "08:00", "headless": True}
+    if not CONFIG.exists():
+        return default, ""
+    try:
+        cfg = {**default, **json.loads(CONFIG.read_text(encoding="utf-8-sig"))}
+        cfg["ids"] = split_ids(",".join(str(i) for i in cfg["ids"]))
+    except (OSError, ValueError, TypeError):
+        return default, "設定檔 config.json 格式有誤，請重新填 ID 與時間並儲存。\n"
+    m = re.fullmatch(r"(\d{1,2}):(\d{1,2})", str(cfg["time"]).strip())
+    if not m or int(m[1]) > 23 or int(m[2]) > 59:
+        cfg["time"] = default["time"]
+        return cfg, f"設定檔裡的時間格式有誤，先改用預設的 {default['time']}，請確認後重新儲存。\n"
+    return cfg, ""
 
 
 def save_config(cfg: dict) -> None:
@@ -67,7 +81,7 @@ class App(tk.Tk):
         self.title("來種水果吧！每日自動簽到")
         self.geometry("760x560")
         self.minsize(620, 420)
-        self.cfg = load_config()
+        self.cfg, config_warning = load_config()
         self.log_pos = 0
         self.running = False
         self.ui_q = queue.Queue()
@@ -87,10 +101,10 @@ class App(tk.Tk):
         ttk.Label(top, text="遊戲 ID：").grid(row=0, column=0, sticky="w")
         self.id_var = tk.StringVar(value=", ".join(self.cfg.get("ids", [])))
         ttk.Entry(top, textvariable=self.id_var, width=40).grid(row=0, column=1, columnspan=4, sticky="we", pady=4)
-        ttk.Label(top, text="多個 ID 用逗號分隔", foreground="#777").grid(row=0, column=5, sticky="w", padx=6)
+        ttk.Label(top, text="多個 ID 用逗號或空格分隔", foreground="#777").grid(row=0, column=5, sticky="w", padx=6)
 
         ttk.Label(top, text="每天簽到時間：").grid(row=1, column=0, sticky="w")
-        hh, mm = (self.cfg.get("time") or "08:00").split(":")
+        hh, mm = self.cfg["time"].split(":")
         self.hour = tk.StringVar(value=f"{int(hh):02d}")
         self.minute = tk.StringVar(value=f"{int(mm):02d}")
         ttk.Spinbox(top, from_=0, to=23, width=4, format="%02.0f", wrap=True,
@@ -128,6 +142,8 @@ class App(tk.Tk):
         self.text.tag_configure("info", foreground="#555")
 
         self.load_log_initial()
+        if config_warning:
+            self.append(config_warning, "fail")
         self.after(2000, self.poll_log)
         self.after(200, self.pump_ui)
         threading.Thread(target=self.refresh_status, daemon=True).start()
@@ -144,7 +160,7 @@ class App(tk.Tk):
 
     # ---------- 設定 ----------
     def read_form(self):
-        ids = [s.strip() for s in self.id_var.get().replace("，", ",").split(",") if s.strip()]
+        ids = split_ids(self.id_var.get())
         if not ids:
             messagebox.showwarning("缺少 ID", "請先輸入遊戲 ID")
             return None
@@ -215,11 +231,13 @@ class App(tk.Tk):
             args.append("--show")
 
         def work():
+            size_before = LOG.stat().st_size if LOG.exists() else 0
             env = dict(os.environ, PYTHONIOENCODING="utf-8")
             r = subprocess.run(args, cwd=str(BASE), env=env, creationflags=NO_WINDOW,
                                capture_output=True, text=True, encoding="utf-8", errors="replace")
             err = None
-            if r.returncode not in (0, 1):  # 0=成功 1=有帳號失敗（已寫入紀錄）；其他=程式本身出錯
+            size_after = LOG.stat().st_size if LOG.exists() else 0
+            if r.returncode != 0 and size_after == size_before:  # 失敗卻沒留下紀錄＝程式本身沒跑起來
                 tail = (r.stderr.strip() or r.stdout.strip()).splitlines()[-5:]
                 err = "【簽到失敗】程式出錯：\n" + "\n".join(tail) + "\n"
             self.ui_q.put((self.run_done, (err,)))

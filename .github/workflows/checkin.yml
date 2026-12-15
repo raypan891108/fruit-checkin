@@ -14,6 +14,11 @@ permissions:
   contents: read
   actions: write # 讓最後一步能保持排程啟用
 
+# 排程延遲時可能好幾次同時啟動，讓它們排隊，一次只跑一個
+concurrency:
+  group: checkin
+  cancel-in-progress: false
+
 jobs:
   checkin:
     runs-on: ubuntu-latest
@@ -32,8 +37,10 @@ jobs:
           python -m playwright install --with-deps chromium
 
       - name: 簽到
+        id: checkin
+        continue-on-error: true # 成功或失敗由下面的「回報結果」決定
         env:
-          GAME_IDS: ${{ secrets.GAME_IDS }} # 在 Settings → Secrets 設定，多個 ID 用逗號分隔
+          GAME_IDS: ${{ secrets.GAME_IDS }} # 在 Settings → Secrets 設定，多個 ID 用逗號或空格分隔
           PYTHONIOENCODING: utf-8
           TZ: Asia/Taipei # 紀錄時間用台灣時間顯示
         # 紀錄中的 ID 會自動遮成 ***；角色名稱會顯示，公開 repo 的紀錄任何人都看得到
@@ -45,3 +52,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/checkin.yml/enable"
+
+      # 失敗就讓這次執行變紅色，GitHub 會寄信通知；同一天的自動執行只通知第一次，避免備用時間一直寄信
+      - name: 回報結果
+        if: always() && steps.checkin.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            failed=$(gh api "repos/${{ github.repository }}/actions/workflows/checkin.yml/runs?event=schedule&status=failure&created=%3E%3D$(date -u +%F)" -q .total_count) || failed=0
+            if [ "${failed:-0}" -gt 0 ]; then
+              echo "::warning::簽到失敗。今天已經通知過一次，這次不再重複寄信，請看「簽到」步驟的內容。"
+              exit 0
+            fi
+          fi
+          echo "::error::簽到失敗，請看「簽到」步驟的內容。"
+          exit 1

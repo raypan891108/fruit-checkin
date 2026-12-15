@@ -6,6 +6,7 @@
 """
 import json
 import os
+import re
 import sys
 import time
 from datetime import datetime
@@ -31,6 +32,14 @@ LABELS = {
 
 class BadId(Exception):
     """ID 錯誤：重試也沒用。"""
+
+
+class ConfigError(Exception):
+    """設定有問題（沒填 ID、設定檔壞掉）。"""
+
+
+class NoBrowser(Exception):
+    """電腦上沒有可用的瀏覽器。"""
 
 
 IN_ACTIONS = bool(os.environ.get("GITHUB_ACTIONS"))  # 是否在 GitHub Actions（公開紀錄）上執行
@@ -174,37 +183,62 @@ def launch_browser(p, headless: bool):
             return p.chromium.launch(headless=headless)
         except Exception as e:
             errors.append(f"{channel or 'chromium'}: {str(e).strip().splitlines()[0]}")
-    raise RuntimeError("找不到可用的瀏覽器（Edge / Chrome）：" + "；".join(errors))
+    raise NoBrowser("找不到可用的瀏覽器（Edge / Chrome）：" + "；".join(errors))
 
 
-def main(argv=None) -> int:
-    argv = sys.argv[1:] if argv is None else argv
-    env_ids = os.environ.get("GAME_IDS", "").replace("，", ",")
+def split_ids(text: str) -> list:
+    """把一串 ID 拆開：逗號、頓號、分號、空格、換行都可以當分隔，重複的只留一個。"""
+    return list(dict.fromkeys(s for s in re.split(r"[,，、;；\s]+", text) if s))
+
+
+def load_settings():
+    """回傳 (ID 清單, 是否無頭模式)；設定有問題時丟出 ConfigError。"""
+    env_ids = os.environ.get("GAME_IDS", "")
     if env_ids.strip():  # 雲端（GitHub Actions）用環境變數提供 ID
-        cfg = {"ids": env_ids.split(","), "headless": True}
+        ids, headless = split_ids(env_ids), True
+    elif IN_ACTIONS:
+        raise ConfigError("還沒有設定遊戲 ID：請到 Settings → Secrets and variables → Actions，新增名稱為 GAME_IDS 的 secret")
     elif not CONFIG.exists():
-        log(f"{LABELS['fail']} 找不到設定檔 {CONFIG.name}，請先在視窗裡填 ID 並儲存")
-        return 2
+        raise ConfigError(f"找不到設定檔 {CONFIG.name}，請先在視窗裡填 ID 並儲存")
     else:
-        cfg = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
-    ids = [str(i).strip() for i in cfg.get("ids", []) if str(i).strip()]
+        try:
+            cfg = json.loads(CONFIG.read_text(encoding="utf-8-sig"))
+            ids = split_ids(",".join(str(i) for i in cfg.get("ids", [])))
+            headless = bool(cfg.get("headless", True))
+        except (OSError, ValueError, AttributeError, TypeError) as e:
+            raise ConfigError(f"設定檔 {CONFIG.name} 格式有誤，請在視窗裡重新填 ID 並儲存（{type(e).__name__}）") from e
+    if not ids:
+        raise ConfigError("設定裡沒有任何 ID，請先填入遊戲 ID")
+    return ids, headless
+
+
+def close_quietly(browser) -> None:
+    try:
+        if browser:
+            browser.close()
+    except Exception:
+        pass
+
+
+def run(argv) -> int:
+    try:
+        ids, headless = load_settings()
+    except ConfigError as e:
+        log(f"{LABELS['fail']} {e}")
+        return 2
     for gid in ids:
         hide(gid)
-    if not ids:
-        log(f"{LABELS['fail']} 設定檔裡沒有任何 ID，請先在視窗裡填 ID 並儲存")
-        return 2
-    headless = cfg.get("headless", True) and "--show" not in argv
+    headless = headless and "--show" not in argv
 
     failed = 0
     with sync_playwright() as p:
-        try:
-            browser = launch_browser(p, headless)
-        except Exception as e:
-            log(f"{LABELS['fail']} {e}")
-            return 3
+        browser = None
         for gid in ids:
             for attempt in range(1, 4):
                 try:
+                    if browser is None or not browser.is_connected():  # 瀏覽器當掉時重開一個，重試才有用
+                        close_quietly(browser)
+                        browser = launch_browser(p, headless)
                     log(f"ID {gid} 開始簽到（第 {attempt} 次嘗試）")
                     kind, msg = checkin_one(browser, gid)
                     log(f"{LABELS[kind]} ID {gid}：{msg}")
@@ -215,6 +249,9 @@ def main(argv=None) -> int:
                     log(f"{LABELS['fail']} ID {gid}：{e}")
                     failed += 1
                     break
+                except NoBrowser as e:
+                    log(f"{LABELS['fail']} {e}")
+                    return 3
                 except Exception as e:
                     first_line = str(e).strip().splitlines()[0] if str(e).strip() else type(e).__name__
                     if attempt == 3:
@@ -223,8 +260,16 @@ def main(argv=None) -> int:
                     else:
                         log(f"ID {gid} 這次沒成功，10 秒後重試：{first_line}")
                         time.sleep(10)
-        browser.close()
+        close_quietly(browser)
     return 1 if failed else 0
+
+
+def main(argv=None) -> int:
+    try:
+        return run(sys.argv[1:] if argv is None else argv)
+    except Exception as e:  # 排程執行時沒有視窗，任何意外都要留下紀錄
+        log(f"{LABELS['fail']} 程式發生意外：{type(e).__name__}：{(str(e).strip().splitlines() or [''])[0]}")
+        return 1
 
 
 if __name__ == "__main__":
