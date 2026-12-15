@@ -1,4 +1,4 @@
-﻿"""來種水果吧！官方支付中心 每日簽到（福利中心 → 簽到獎勵 → 領取）
+"""來種水果吧！官方支付中心 每日簽到（福利中心 → 簽到獎勵 → 領取）
 
 用法：
     python checkin.py            # 依 config.json 執行（預設無頭模式）
@@ -38,7 +38,7 @@ _HIDDEN: list = []
 
 
 def hide(value) -> None:
-    """在 GitHub Actions 上把 ID、角色名稱等個人資料從所有紀錄中遮成 ***。"""
+    """在 GitHub Actions 上把遊戲 ID 從所有紀錄中遮成 ***（角色名稱會顯示，方便確認是哪個帳號）。"""
     value = str(value).strip()
     if IN_ACTIONS and value and value not in _HIDDEN:
         _HIDDEN.append(value)
@@ -113,7 +113,6 @@ def checkin_one(browser, game_id: str) -> str:
         if not logged_in.is_visible():
             raise RuntimeError("登錄失敗（30 秒內未看到已登入狀態），請確認 ID 是否正確")
         role = page.locator(".login--login .user-name .name").first.inner_text().strip()
-        hide(role)
         page.wait_for_timeout(1500)
         close_popups(page)
 

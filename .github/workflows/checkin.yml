@@ -33,7 +33,7 @@ jobs:
           GAME_IDS: ${{ secrets.GAME_IDS }} # 在 Settings → Secrets 設定，多個 ID 用逗號分隔
           PYTHONIOENCODING: utf-8
           TZ: Asia/Taipei # 紀錄時間用台灣時間顯示
-        # 紀錄中的 ID 與角色名稱會自動遮成 ***，公開 repo 也不會外流
+        # 紀錄中的 ID 會自動遮成 ***；角色名稱會顯示，公開 repo 的紀錄任何人都看得到
         run: python checkin.py
 
       # 公開 repo 60 天沒有更新時，GitHub 會自動停用排程；每次執行都重新啟用一次就不會被停掉
