@@ -84,3 +84,9 @@
 ```powershell
 python -m PyInstaller --noconfirm --onefile --noconsole --name FruitCheckin --hidden-import checkin checkin_gui.pyw
 ```
+
+---
+
+## 授權
+
+本專案採用 [MIT 授權](LICENSE)：可以自由使用、修改和分享，請保留原作者的授權聲明。
