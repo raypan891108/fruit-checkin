@@ -1,28 +1,48 @@
 name: 每日簽到
+run-name: ${{ inputs.timer && '每日簽到（自動預約）' || github.event_name == 'schedule' && '每日簽到（GitHub 排程）' || '每日簽到（手動）' }}
 
+# 自動簽到有兩條路，任何一條有跑就會簽到：
+# 1. 自動預約（主要）：每次簽到完就預約下一次，停在倒數計時環境等到隔天中午（見 next_run.py）
+# 2. GitHub 排程（備用）：常常延遲好幾小時或漏跑，所以不能只靠它；它有跑的時候，也會把中斷的預約接回來
 on:
   schedule:
     # GitHub 用 UTC 時間：04:00 UTC = 台灣時間中午 12:00（台灣時間減 8 小時）
-    # 註：GitHub 排程可能延遲幾分鐘到數十分鐘才開始跑
     - cron: "0 4 * * *"
-    # 備用時間：台灣時間 13:25～14:00 每 5 分鐘一次，避免 GitHub 跳過中午那次；已簽過不會重複領
+    # 備用時間：台灣時間 13:25～14:00 每 5 分鐘一次；已簽過不會重複領
     - cron: "25-55/5 5 * * *"
     - cron: "0 6 * * *"
   workflow_dispatch: # 可在 Actions 頁面手動按「Run workflow」
+    inputs:
+      timer:
+        description: 自動預約專用，手動執行時請留空
+        required: false
+        type: string
 
 permissions:
   contents: read
-  actions: write # 讓最後一步能保持排程啟用
-
-# 排程延遲時可能好幾次同時啟動，讓它們排隊，一次只跑一個
-concurrency:
-  group: checkin
-  cancel-in-progress: false
+  actions: write # 用來保持排程啟用、預約下一次簽到
 
 jobs:
+  # 只有自動預約的執行會經過這裡：停在計時環境，等待期間不佔用主機
+  wait:
+    name: 等到預約時間
+    if: inputs.timer != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    environment: ${{ inputs.timer }}
+    steps:
+      - run: echo "時間到，開始簽到"
+
   checkin:
+    name: 簽到
+    needs: wait
+    if: ${{ !cancelled() && needs.wait.result != 'failure' }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # 好幾次同時啟動時排隊，一次只跑一個
+    concurrency:
+      group: checkin
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@v5
 
@@ -53,18 +73,37 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh api -X PUT "repos/${{ github.repository }}/actions/workflows/checkin.yml/enable"
 
-      # 失敗就讓這次執行變紅色，GitHub 會寄信通知；同一天的自動執行只通知第一次，避免備用時間一直寄信
+      # 失敗就讓這次執行變紅色；同一天的自動執行只有第一次失敗變紅，避免備用時間一直寄信
       - name: 回報結果
         if: always() && steps.checkin.outcome == 'failure'
         env:
           GH_TOKEN: ${{ github.token }}
+          AUTOMATIC: ${{ github.event_name == 'schedule' || inputs.timer != '' }}
         run: |
-          if [ "${{ github.event_name }}" = "schedule" ]; then
-            failed=$(gh api "repos/${{ github.repository }}/actions/workflows/checkin.yml/runs?event=schedule&status=failure&created=%3E%3D$(date -u +%F)" -q .total_count) || failed=0
+          if [ "$AUTOMATIC" = "true" ]; then
+            failed=$(gh api "repos/${{ github.repository }}/actions/workflows/checkin.yml/runs?status=failure&per_page=30" -q "[.workflow_runs[] | select(.updated_at >= \"$(date -u +%F)\")] | length") || failed=0
             if [ "${failed:-0}" -gt 0 ]; then
-              echo "::warning::簽到失敗。今天已經通知過一次，這次不再重複寄信，請看「簽到」步驟的內容。"
+              echo "::warning::簽到失敗。今天已經有一次紅色的失敗紀錄，這次不再重複通知，請看「簽到」步驟的內容。"
               exit 0
             fi
           fi
           echo "::error::簽到失敗，請看「簽到」步驟的內容。"
           exit 1
+
+  # 簽到成功或失敗都要預約下一次，自動簽到才不會中斷；手動取消執行時則不預約
+  next:
+    name: 預約下一次
+    needs: [wait, checkin]
+    if: ${{ !cancelled() && needs.wait.result != 'failure' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    concurrency:
+      group: next
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v5
+      - run: python3 next_run.py
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIMER: ${{ inputs.timer }}
+          PYTHONIOENCODING: utf-8
