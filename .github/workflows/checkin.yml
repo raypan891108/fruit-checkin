@@ -2,9 +2,9 @@ name: 每日簽到
 
 on:
   schedule:
-    # GitHub 用 UTC 時間：12:21 UTC = 台灣時間 20:21（台灣時間減 8 小時）
+    # GitHub 用 UTC 時間：04:00 UTC = 台灣時間中午 12:00（台灣時間減 8 小時）
     # 註：GitHub 排程可能延遲幾分鐘到數十分鐘才開始跑
-    - cron: "21 12 * * *"
+    - cron: "0 4 * * *"
   workflow_dispatch: # 可在 Actions 頁面手動按「Run workflow」
 
 permissions:
